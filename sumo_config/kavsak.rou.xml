@@ -1,0 +1,27 @@
+<routes>
+    <!-- Define vehicle types -->
+    <vType id="car" accel="2.6" decel="4.5" sigma="0.5" length="5.0" minGap="2.5" maxSpeed="13.89" guiShape="passenger"/>
+    <vType id="truck" accel="1.2" decel="3.5" sigma="0.5" length="12.0" minGap="3.0" maxSpeed="10.0" guiShape="truck"/>
+    <vType id="bus" accel="1.2" decel="3.5" sigma="0.5" length="12.0" minGap="3.0" maxSpeed="10.0" guiShape="bus"/>
+    <vType id="motorcycle" accel="4.0" decel="6.0" sigma="0.5" length="2.0" minGap="1.5" maxSpeed="15.0" guiShape="motorcycle"/>
+
+    <!-- Define routes -->
+    <route id="r_kuzey_guney" edges="N2C C2S"/>
+    <route id="r_guney_kuzey" edges="S2C C2N"/>
+    <route id="r_dogu_bati" edges="E2C C2W"/>
+    <route id="r_bati_dogu" edges="W2C C2E"/>
+    <route id="r_kuzey_bati" edges="N2C C2W"/>
+    <route id="r_guney_dogu" edges="S2C C2E"/>
+    <route id="r_dogu_kuzey" edges="E2C C2N"/>
+    <route id="r_bati_guney" edges="W2C C2S"/>
+
+    <!-- Spawn flows of vehicles -->
+    <flow id="f_kuzey_guney" type="car" route="r_kuzey_guney" begin="0" end="3600" period="10" departSpeed="max"/>
+    <flow id="f_guney_kuzey" type="car" route="r_guney_kuzey" begin="0" end="3600" period="12" departSpeed="max"/>
+    <flow id="f_dogu_bati" type="truck" route="r_dogu_bati" begin="0" end="3600" period="20" departSpeed="max"/>
+    <flow id="f_bati_dogu" type="bus" route="r_bati_dogu" begin="0" end="3600" period="25" departSpeed="max"/>
+    <flow id="f_kuzey_bati" type="motorcycle" route="r_kuzey_bati" begin="0" end="3600" period="15" departSpeed="max"/>
+    <flow id="f_guney_dogu" type="car" route="r_guney_dogu" begin="0" end="3600" period="18" departSpeed="max"/>
+    <flow id="f_dogu_kuzey" type="car" route="r_dogu_kuzey" begin="0" end="3600" period="22" departSpeed="max"/>
+    <flow id="f_bati_guney" type="car" route="r_bati_guney" begin="0" end="3600" period="16" departSpeed="max"/>
+</routes>
