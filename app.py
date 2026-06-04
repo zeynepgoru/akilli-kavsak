@@ -1038,12 +1038,15 @@ st.sidebar.header("⚙️ Genel Ayarlar")
 
 # Model Yolu Tanımlaması
 DRIVE_PROJE = r'G:\.shortcut-targets-by-id\1MYKKQIP6QXq8WuLlzoceT2Zs2WPNgEw8\AkilliKavsak'
-MODEL_YOLU_VARSAYILAN = os.path.join(DRIVE_PROJE, 'kavsak_ozel_model', 'weights', 'best.pt')
+MODEL_YOLU_VARSAYILAN = os.path.join(DRIVE_PROJE, 'kavsak_model_v2', 'weights', 'best.pt')
 
 model_path_input = st.sidebar.text_input(
     "🤖 Model Ağırlık Yolu (.pt):",
-    value=MODEL_YOLU_VARSAYILAN if os.path.exists(MODEL_YOLU_VARSAYILAN) else "yolov8n.pt"
+    value=MODEL_YOLU_VARSAYILAN
 )
+
+if not os.path.exists(model_path_input):
+    st.sidebar.error("❌ Özel model ağırlıkları belirtilen yolda bulunamadı! Lütfen Google Drive Desktop uygulamasının açık ve bağlı olduğunu kontrol edin.")
 
 # Somut Başarı Kriterleri AI Doğruluk Göstergesi (>%75 Başarı Kriteri)
 st.sidebar.metric(

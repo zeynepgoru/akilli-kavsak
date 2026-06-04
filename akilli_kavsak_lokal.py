@@ -21,7 +21,7 @@ import os, shutil
 
 # ⚙️  LOKAL YOLLAR (Google Drive for Desktop)
 DRIVE_PROJE  = r'G:\.shortcut-targets-by-id\1MYKKQIP6QXq8WuLlzoceT2Zs2WPNgEw8\AkilliKavsak'
-EGITIM_ADI   = 'kavsak_ozel_model'
+EGITIM_ADI   = 'kavsak_model_v2'
 MODEL_HEDEF  = os.path.join(DRIVE_PROJE, EGITIM_ADI, 'weights', 'best.pt')
 
 if os.path.exists(MODEL_HEDEF) and os.path.getsize(MODEL_HEDEF) > 1_000_000:
@@ -79,7 +79,7 @@ import os
 
 # ⚙️  BURASI DEĞİŞTİRİLEBİLİR
 PROJE_KLASORU = r"G:\Drive'ım\kavsak_projesi"
-VIDEO_ADI     = 'intersection.mp4'
+VIDEO_ADI     = '4K camera example for Traffic Monitoring Road.mp4'
 
 # Yeni eğittiğiniz özel model yolu (HÜCRE 2'deki eğitim tamamlandığında burası otomatik olarak aktif olur):
 MODEL_YOLU    = os.path.join(DRIVE_PROJE, EGITIM_ADI, 'weights', 'best.pt')
@@ -90,6 +90,8 @@ MODEL_YOLU    = os.path.join(DRIVE_PROJE, EGITIM_ADI, 'weights', 'best.pt')
 VIDEO_YOLU    = os.path.join(PROJE_KLASORU, VIDEO_ADI)
 CIKTI_KLASORU = os.path.join(PROJE_KLASORU, 'outputs')
 os.makedirs(CIKTI_KLASORU, exist_ok=True)
+
+assert os.path.exists(MODEL_YOLU), f"❌ Özel model weights dosyası bulunamadı! Lütfen yolu kontrol edin veya Google Drive Desktop uygulamasının açık ve bağlı olduğundan emin olun: {MODEL_YOLU}"
 
 print('✅ Yollar ayarlandı')
 print(f'   Model : {MODEL_YOLU}')
