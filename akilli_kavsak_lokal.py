@@ -30,10 +30,9 @@ if os.path.exists(MODEL_HEDEF) and os.path.getsize(MODEL_HEDEF) > 1_000_000:
 else:
     print('🚀 Özel model eğitimi için veri seti indiriliyor ve eğitim başlıyor...')
     from roboflow import Roboflow
-    rf = Roboflow(api_key="AwRU2LxlWA5mylsH4yij")
-    project = rf.workspace("gizems-workspace").project("car-ly5l8")
-    version = project.version(1)
-    dataset = version.download("yolov8")
+    rf = Roboflow(api_key='2pwQZjL6ZyGMk4tuzKwE')
+    dataset = rf.workspace('zeyneps-workspace-vbftl').project(
+    'traffic-intersection-vehicle-detection-gwzwc').version(2).download('yolov8')
     yaml_path = f'{dataset.location}/data.yaml'
     
     # 🛠️ data.yaml yol hatalarını ve eksik validasyon/test klasörü sorununu otomatik düzelt
@@ -84,9 +83,6 @@ VIDEO_ADI     = '4K camera example for Traffic Monitoring Road.mp4'
 # Yeni eğittiğiniz özel model yolu (HÜCRE 2'deki eğitim tamamlandığında burası otomatik olarak aktif olur):
 MODEL_YOLU    = os.path.join(DRIVE_PROJE, EGITIM_ADI, 'weights', 'best.pt')
 
-# Eğer henüz yeni eğitimi tamamlamadıysanız ve eski modeli test etmek isterseniz alttaki satırın başındaki '#' işaretini kaldırabilirsiniz:
-# MODEL_YOLU    = r"G:\.shortcut-targets-by-id\1KYSlidfZDaBH0bYaxPqSwZahbih7WIQX\traffic_project\outputs\traffic_intersection_model2\weights\best.pt"
-
 VIDEO_YOLU    = os.path.join(PROJE_KLASORU, VIDEO_ADI)
 CIKTI_KLASORU = os.path.join(PROJE_KLASORU, 'outputs')
 os.makedirs(CIKTI_KLASORU, exist_ok=True)
@@ -117,22 +113,22 @@ AGIRLIKLAR = {
 BOLGELER = [
     {
         'isim':     'Kuzey Kolu',
-        'polygon':  np.array([[800,300],[1000,0],[1750,0],[1450,300]]),
+        'polygon':  np.array([[267,100],[333,0],[583,0],[483,100]]),
         'kapasite': 8,
     },
     {
         'isim':     'Guney Kolu',
-        'polygon':  np.array([[0,800],[800,800],[750,1080],[0,1080]]),
+        'polygon':  np.array([[0,267],[267,267],[250,360],[0,360]]),
         'kapasite': 8,
     },
     {
         'isim':     'Dogu Kolu',
-        'polygon':  np.array([[1300,900],[1500,500],[1920,500],[1920,1000]]),
+        'polygon':  np.array([[433,300],[500,167],[640,167],[640,333]]),
         'kapasite': 8,
     },
     {
         'isim':     'Bati Kolu',
-        'polygon':  np.array([[0,300],[500,300],[700,500],[0,700]]),
+        'polygon':  np.array([[0,100],[167,100],[233,167],[0,233]]),
         'kapasite': 8,
     },
 ]

@@ -687,8 +687,8 @@ class AdaptifSinyalKontrol:
         self.aktif_idx = 0
         self.faz_durumu = "YESIL"  # "YESIL", "SARI", "TUMU_KIRMIZI"
         self.faz_baslangic_zamani = 0.0
-        self.sari_sure = 3.0
-        self.all_red_sure = 2.0
+        self.sari_sure = 2.0     # Sarı ışık süresi (saniye) — TraCI'ye de iletilir
+        self.all_red_sure = 1.0  # Tam kırmızı güvenlik fazı (saniye)
         self.min_yesil_sure = 7.0
         self.max_yesil_sure = 25.0
         self.erken_kesme_esigi = 0.15  # Başka kol bu kadar daha yoğunsa erken kes
@@ -903,6 +903,194 @@ class AdaptifSinyalKontrol:
             else:
                 durumlar[kol] = ("DUR", "KIRMIZI")
         return durumlar
+
+
+class TraciBridge:
+    """
+    Video'dan gelen araç tespitlerini (tür + sayı) ve adaptif sinyal fazlarını
+    TraCI üzerinden SUMO'ya ileten köprü sınıfı.
+
+    Kural: SUMO kendi kendine hiç araç üretmez (<flow> kaldırıldı).
+    Yalnızca videoda tespit edilen araçlar tespit edilen kola ve türe göre eklenir/çıkarılır.
+
+    Sinyal fazları (TraCI setRedYellowGreenState):
+        YESIL        -> aktif kol G, diğerleri r
+        SARI         -> aktif kol y, diğerleri r   (2 sn)
+        TUMU_KIRMIZI -> tümü r                      (1 sn)
+
+    TL durum string sırası (20 karakter):
+        Kuzey(0-4) | Dogu(5-9) | Guney(10-14) | Bati(15-19)
+    """
+
+    # YOLO sinif ismi -> SUMO vType eslesme tablosu
+    YOLO_TO_SUMO = {
+        'car':        'car',
+        'truck':      'truck',
+        'bus':        'bus',
+        'motorcycle': 'motorcycle',
+        'motorbike':  'motorcycle',
+        'bicycle':    'motorcycle',
+        'person':     None,   # Yaya -> SUMO'da ayri ag, atla
+    }
+
+    # Kol normalize anahtari -> giris edge
+    KOL_TO_EDGE = {
+        'kuzey': 'N2C',
+        'guney': 'S2C',
+        'dogu':  'E2C',
+        'bati':  'W2C',
+    }
+
+    # Kol -> cikis rotasi
+    KOL_TO_ROUTE = {
+        'kuzey': 'r_kuzey_guney',
+        'guney': 'r_guney_kuzey',
+        'dogu':  'r_dogu_bati',
+        'bati':  'r_bati_dogu',
+    }
+
+    # ---- 20 karakterlik TL durum stringleri ----
+    TL_GREEN = {
+        'kuzey': 'GGGgg' + 'r' * 15,          # 0-4 G, 5-19 r
+        'dogu':  'r' * 5 + 'GGGgg' + 'r' * 10, # 0-4 r, 5-9 G, 10-19 r
+        'guney': 'r' * 10 + 'GGGgg' + 'r' * 5, # 0-9 r, 10-14 G, 15-19 r
+        'bati':  'r' * 15 + 'GGGgg',            # 0-14 r, 15-19 G
+    }
+    TL_YELLOW = {
+        'kuzey': 'yyyyy' + 'r' * 15,
+        'dogu':  'r' * 5 + 'yyyyy' + 'r' * 10,
+        'guney': 'r' * 10 + 'yyyyy' + 'r' * 5,
+        'bati':  'r' * 15 + 'yyyyy',
+    }
+    TL_ALL_RED = 'r' * 20  # 20 karakter tam kirmizi
+
+    def __init__(self, tl_id='center'):
+        self.tl_id = tl_id
+        # {kol_key: {sumo_vtype: [veh_id, ...]}} — eklenen araclari takip et
+        self._tracked = {k: {} for k in self.KOL_TO_EDGE}
+        self._spawn_counter = 0
+
+    def _normalize_kol(self, isim):
+        """Bolge isim stringini ('Kuzey Kolu' -> 'kuzey') normalize eder."""
+        temiz = (isim.lower()
+                 .replace('\u0131', 'i').replace('\u011f', 'g')
+                 .replace('\u00fc', 'u').replace('\u015f', 's')
+                 .replace('\u00f6', 'o').replace('\u00e7', 'c'))
+        for k in self.KOL_TO_EDGE:
+            if k in temiz:
+                return k
+        return None
+
+    def sync_vehicles(self, lane_type_counts):
+        """
+        SUMO'daki arac sayisini videodakiyle eslestir.
+
+        Args:
+            lane_type_counts: {bolge_isim: {yolo_class_name: count}}
+              Ornek: {'Kuzey Kolu': {'car': 3, 'truck': 1}, 'Guney Kolu': {'car': 2}}
+        """
+        try:
+            all_veh_ids = set(traci.vehicle.getIDList())
+        except Exception:
+            return
+
+        for isim, type_counts in lane_type_counts.items():
+            kol = self._normalize_kol(isim)
+            if kol is None:
+                continue
+            route = self.KOL_TO_ROUTE[kol]
+
+            # Tum olasi YOLO siniflarini kapsayan bir count olusturuyoruz (olmayanlar 0)
+            full_counts = {yolo_cls: 0 for yolo_cls in self.YOLO_TO_SUMO if self.YOLO_TO_SUMO[yolo_cls] is not None}
+            for yolo_cls, count in type_counts.items():
+                if yolo_cls in full_counts:
+                    full_counts[yolo_cls] = count
+
+            for yolo_cls, wanted in full_counts.items():
+                sumo_type = self.YOLO_TO_SUMO.get(yolo_cls)
+                if sumo_type is None:
+                    continue
+
+                existing = self._tracked[kol].setdefault(sumo_type, [])
+                
+                # Simulasyondan ayrilmis veya giris edgesinden cikmis araclari temizle
+                active_vids = []
+                for vid in existing:
+                    if vid in all_veh_ids:
+                        try:
+                            # Sadece giris edgesindeki araclari takip etmeye devam et
+                            if traci.vehicle.getRoadID(vid) == self.KOL_TO_EDGE[kol]:
+                                active_vids.append(vid)
+                        except Exception:
+                            pass
+                existing[:] = active_vids
+
+                diff = wanted - len(existing)
+
+                # Eksik arac -> ekle (videodaki tur ile ayni)
+                for _ in range(max(0, diff)):
+                    self._spawn_counter += 1
+                    vid = f"v_{kol}_{sumo_type}_{self._spawn_counter}"
+                    try:
+                        traci.vehicle.add(
+                            vid,
+                            routeID=route,
+                            typeID=sumo_type,
+                            depart='now',
+                            departSpeed='max',
+                            departLane='best',
+                            departPos='130',  # Kavsaga daha yakin baslatarak gecikmeyi onle (yol boyu: 189.6m)
+                        )
+                        existing.append(vid)
+                        all_veh_ids.add(vid)
+                    except Exception:
+                        pass
+
+                # Fazla arac -> kaldir
+                while len(existing) > wanted and existing:
+                    vid = existing.pop()
+                    try:
+                        traci.vehicle.remove(vid)
+                    except Exception:
+                        pass
+                    all_veh_ids.discard(vid)
+
+    def set_signal(self, aktif_kol, faz_durumu):
+        """
+        TraCI uzerinden trafik isigi durumunu guncelle.
+
+        Args:
+            aktif_kol:  Aktif kol ismi (normalize edilmemis, ornek 'Kuzey Kolu')
+            faz_durumu: 'YESIL' | 'SARI' | 'TUMU_KIRMIZI'
+        """
+        kol = self._normalize_kol(aktif_kol) if aktif_kol else None
+
+        if faz_durumu == 'TUMU_KIRMIZI' or kol is None:
+            state = self.TL_ALL_RED
+        elif faz_durumu == 'SARI':
+            state = self.TL_YELLOW.get(kol, self.TL_ALL_RED)
+        else:  # YESIL
+            state = self.TL_GREEN.get(kol, self.TL_ALL_RED)
+
+        try:
+            traci.trafficlight.setRedYellowGreenState(self.tl_id, state)
+        except Exception:
+            pass
+
+    def step(self, lane_type_counts, aktif_kol, faz_durumu):
+        """
+        Tek SUMO simulasyon adimi:
+          1. Arac senkronizasyonu — video tespitlerine gore ekle/cikar
+          2. Sinyal fazi guncelleme — Max-Pressure mantigina gore
+          3. traci.simulationStep() cagrisi
+        """
+        try:
+            self.sync_vehicles(lane_type_counts)
+            self.set_signal(aktif_kol, faz_durumu)
+            traci.simulationStep()
+        except Exception:
+            pass
+
 
 class SabitSinyalKontrol:
     def __init__(self, kol_isimleri):
@@ -1375,6 +1563,7 @@ if st.session_state.temp_video_path and st.session_state.first_frame_path:
 
         # SUMO TraCI Connection Start
         sumo_started = False
+        traci_bridge = None  # TraciBridge ornegi — SUMO baglantisi kurulunca olusturulur
         if gorsellestirme_turu == "Gerçek SUMO Bağlantısı (TraCI / Canlı Simülatör)":
             import traci
             try:
@@ -1394,6 +1583,7 @@ if st.session_state.temp_video_path and st.session_state.first_frame_path:
                     # Start SUMO via TraCI, bypass play button by passing --start
                     traci.start([sumo_bin, "-c", config_path, "--quit-on-end", "true", "--start"])
                     sumo_started = True
+                    traci_bridge = TraciBridge()  # Video-SUMO koprusu olusturuldu
             except Exception as e:
                 st.warning(f"SUMO TraCI baglantisi kurulamadi, yerel OpenCV simülasyonu ile devam ediliyor. Hata: {e}")
 
@@ -1447,6 +1637,7 @@ if st.session_state.temp_video_path and st.session_state.first_frame_path:
         kuyruk_gecmisi = {b['isim']: [0] for b in aggregated_bolgeler}
         kuyruk_arac_sayilari = {b['isim']: 0 for b in aggregated_bolgeler}
         onceki_isik_durumlari = {b['isim']: "KIRMIZI" for b in aggregated_bolgeler}
+        lane_type_counts_for_sumo = {b['isim']: {} for b in aggregated_bolgeler}
         
         # Canlı Döngü
         while cap.isOpened():
@@ -1480,6 +1671,7 @@ if st.session_state.temp_video_path and st.session_state.first_frame_path:
 
                 yogunluk_dict = {}
                 bolge_verileri = []
+                lane_type_counts_for_sumo = {}  # {bolge_isim: {yolo_cls: count}}
                 
                 # Karbon Emisyonu ve Zaman Kaybı Karşılaştırma Hesaplamaları
                 anlik_geleneksel_gecikme = 0.0
@@ -1507,6 +1699,13 @@ if st.session_state.temp_video_path and st.session_state.first_frame_path:
                                         lane_tracker_ids.add(tid)
                                         lane_class_ids.append(cid)
                     
+                    # Kol basina arac turu sayilari — SUMO icin (rastgele degil, gercek tespit)
+                    _type_map = {}
+                    for _cid in lane_class_ids:
+                        _cls = sinif_isimleri[int(_cid)].lower()
+                        _type_map[_cls] = _type_map.get(_cls, 0) + 1
+                    lane_type_counts_for_sumo[lane_name] = _type_map
+
                     _, ham, yog_idx = agirlikli_yogunluk_hesapla(
                         lane_class_ids, ab['kapasite'], sinif_isimleri
                     )
@@ -1624,54 +1823,19 @@ if st.session_state.temp_video_path and st.session_state.first_frame_path:
             if analiz_modu != "Baseline (Mevcut Durum)":
                 sinyal_kontrol.guncelle(yogunluk_dict, sanal_zaman)
 
-            # 🚗 SUMO TraCI Real-Time Synchronization
-            if sumo_started:
-                try:
-                    # 1. Update Traffic Light
-                    tl_state = get_sumo_tl_state(aktif_kol, current_faz_durumu)
-                    traci.trafficlight.setRedYellowGreenState("center", tl_state)
-                    
-                    # 2. Spawn Vehicles to match video detection
-                    route_map = {
-                        "kuzey": "r_kuzey_guney",
-                        "dogu": "r_dogu_bati",
-                        "guney": "r_guney_kuzey",
-                        "bati": "r_bati_dogu"
-                    }
-                    edge_map = {
-                        "kuzey": "N2C",
-                        "dogu": "E2C",
-                        "guney": "S2C",
-                        "bati": "W2C"
-                    }
-                    
-                    if "sumo_spawn_counter" not in st.session_state:
-                        st.session_state.sumo_spawn_counter = 0
-                        
-                    for v in bolge_verileri:
-                        name_clean = v['isim'].lower().replace('ı', 'i').replace('ğ', 'g').replace('ü', 'u').replace('ş', 's').replace('ö', 'o').replace('ç', 'c')
-                        matched_key = None
-                        for k in route_map.keys():
-                            if k in name_clean:
-                                matched_key = k
-                                break
-                                
-                        if matched_key:
-                            edge_id = edge_map[matched_key]
-                            sumo_count = traci.edge.getLastStepVehicleNumber(edge_id)
-                            detected_count = v['arac']
-                            
-                            # If we have fewer cars in SUMO, spawn to match
-                            if sumo_count < detected_count:
-                                for _ in range(detected_count - sumo_count):
-                                    st.session_state.sumo_spawn_counter += 1
-                                    veh_id = f"v_{matched_key}_{st.session_state.sumo_spawn_counter}"
-                                    traci.vehicle.add(veh_id, route_map[matched_key], typeID="car")
-                                    
-                    # 3. Advance SUMO simulation step
-                    traci.simulationStep()
-                except Exception as e:
-                    pass
+            # 🚗 SUMO TraCI — Video Tabanli Gercek Zamanli Senkronizasyon
+            # TraciBridge:
+            #   1. Her kol icin videodaki arac turlerini ve sayilarini SUMO'ya iletir
+            #      (rastgele uretmez — sadece tespitlerle eslestirir)
+            #   2. AdaptifSinyalKontrol'un Max-Pressure sonucunu TraCI'ye yansitir
+            #      (YESIL -> G, SARI -> y [2s], TUMU_KIRMIZI -> r [1s])
+            #   3. traci.simulationStep() cagirir
+            if sumo_started and traci_bridge is not None:
+                traci_bridge.step(
+                    lane_type_counts_for_sumo,
+                    aktif_kol,
+                    current_faz_durumu
+                )
 
             if gorsellestirme_turu == "SUMO Simülasyon Görünümü (2D GUI - Eski Simülatör)":
                 # SUMO 2D OpenCV GUI simulation
